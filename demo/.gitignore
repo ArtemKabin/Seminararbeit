@@ -1,0 +1,4 @@
+.env
+__pycache__/
+data/shop.db
+data/audit.log
