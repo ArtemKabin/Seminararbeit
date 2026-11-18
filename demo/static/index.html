@@ -136,5 +136,197 @@ textarea{width:100%;font:13px var(--mono);border:1px solid var(--line);border-ra
     </aside>
   </div>
 </main>
+
+<script>
+const $ = s => document.querySelector(s);
+const state = { mode: "agent", history: [], info: null, last: null, busy: false };
+const nf = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  return r.json();
+}
+
+function highlight(sql) {
+  let h = esc(sql);
+  h = h.replace(/('[^']*')/g, '<span class="s">$1</span>');
+  h = h.replace(/\b(SELECT|FROM|WHERE|JOIN|LEFT|ON|GROUP BY|ORDER BY|HAVING|LIMIT|AS|AND|OR|NOT|IN|CASE|WHEN|THEN|ELSE|END|WITH|DISTINCT|DESC|ASC|BETWEEN|SUM|COUNT|ROUND|AVG|MIN|MAX|CAST|INTEGER|USING|LIKE|IS|NULL|UNION|ALL|DROP|DELETE|TABLE)\b/g, '<span class="k">$1</span>');
+  return h;
+}
+
+function renderTable(cols, rows) {
+  if (!cols.length) return "";
+  const isNum = cols.map((_, i) => rows.length && rows.every(r => r[i] === null || typeof r[i] === "number"));
+  return `<div class="tablewrap"><table><thead><tr>${cols.map((c, i) => `<th class="${isNum[i] ? "num" : ""}">${esc(c)}</th>`).join("")}</tr></thead><tbody>` +
+    rows.map(r => `<tr>${r.map((v, i) => `<td class="${isNum[i] ? "num" : ""}">${v === null ? '<span style="color:#aaa">NULL</span>' : esc(isNum[i] ? nf.format(v) : v)}</td>`).join("")}</tr>`).join("") +
+    `</tbody></table></div>`;
+}
+
+// ---------- Diagramm (SVG, ohne externe Bibliothek) ----------
+function renderChart(cols, rows) {
+  if (rows.length < 2 || rows.length > 40) return "";
+  const num = cols.map((_, i) => rows.every(r => typeof r[i] === "number"));
+  const labIdx = cols.findIndex((_, i) => !num[i]);
+  if (labIdx < 0) return "";
+  let series = cols.map((c, i) => i).filter(i => num[i] && /eur|prozent|quote|anzahl|tickets|kunden|bestellungen/.test(cols[i]));
+  const eur = series.filter(i => /eur/.test(cols[i]));
+  if (eur.length) series = eur.filter(i => !/warenkorb/.test(cols[i]) || eur.length === 1);
+  if (cols.some(c => /warenkorb_eur/.test(c))) series = [cols.indexOf("warenkorb_eur")];
+  if (!series.length) series = cols.map((_, i) => i).filter(i => num[i]).slice(-1);
+  series = series.slice(0, 3);
+  const labels = rows.map(r => String(r[labIdx]));
+  const isTime = labels.every(l => /^\d{4}(-\d{2})?(-Q\d)?$/.test(l));
+  const W = 720, H = 280, L = 70, R = 16, T = 16, B = 46;
+  const vals = rows.flatMap(r => series.map(i => r[i]));
+  const max = Math.max(...vals, 0), min = Math.min(...vals, 0);
+  const span = (max - min) || 1;
+  const y = v => T + (H - T - B) * (1 - (v - min) / span);
+  const colors = ["#0f6e64", "#5b4bb7", "#c07a1a"];
+  let g = "";
+  for (let k = 0; k <= 4; k++) {
+    const v = min + span * k / 4, yy = y(v);
+    g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="#e7e9e5"/><text x="${L - 8}" y="${yy + 4}" font-size="11" text-anchor="end" fill="#6b7680">${nf.format(Math.round(v))}</text>`;
+  }
+  const n = rows.length, bw = (W - L - R) / n;
+  const step = Math.ceil(n / 14);
+  labels.forEach((l, j) => {
+    if (j % step === 0) g += `<text x="${L + bw * j + bw / 2}" y="${H - B + 18}" font-size="11" text-anchor="middle" fill="#4a5560">${esc(l.length > 14 ? l.slice(0, 13) + "…" : l)}</text>`;
+  });
+  if (isTime) {
+    series.forEach((i, s) => {
+      const pts = rows.map((r, j) => `${L + bw * j + bw / 2},${y(r[i])}`).join(" ");
+      g += `<polyline points="${pts}" fill="none" stroke="${colors[s]}" stroke-width="2.5"/>` +
+        rows.map((r, j) => `<circle cx="${L + bw * j + bw / 2}" cy="${y(r[i])}" r="3.5" fill="${colors[s]}"><title>${esc(labels[j])}: ${nf.format(r[i])}</title></circle>`).join("");
+    });
+  } else {
+    const inner = bw * 0.72, sw = inner / series.length;
+    rows.forEach((r, j) => series.forEach((i, s) => {
+      const x = L + bw * j + (bw - inner) / 2 + sw * s, y0 = y(Math.max(0, r[i])), h = Math.abs(y(r[i]) - y(0));
+      g += `<rect x="${x}" y="${y0}" width="${Math.max(sw - 2, 2)}" height="${Math.max(h, 1)}" rx="3" fill="${colors[s]}"><title>${esc(labels[j])} · ${esc(cols[i])}: ${nf.format(r[i])}</title></rect>`;
+    }));
+  }
+  const legend = series.map((i, s) => `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:14px"><span style="width:10px;height:10px;border-radius:2px;background:${colors[s]}"></span>${esc(cols[i])}</span>`).join("");
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img">${g}</svg><div class="legend">${legend}</div></div>`;
+}
+
+// ---------- Ergebnis ----------
+const STATUS = { ok: "Erfolgreich", error: "Fehler", rejected: "Abgelehnt", clarify: "Rückfrage" };
+function renderResult(res, target, compact) {
+  let h = `<div class="status s-${res.status}">${STATUS[res.status] || res.status}${res.mode === "naive" ? " · naiver Einzelprompt" : ""}</div>`;
+  if (!compact) h += `<p class="question">${esc(res.question)}</p>`;
+  h += `<p class="answer">${esc(res.answer)}</p>`;
+  if (res.status === "clarify" && res.clarification) {
+    h += `<div class="opts">${res.clarification.options.map(o => `<button data-opt="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;
+  }
+  if (res.columns && res.columns.length) {
+    if (!compact) h += renderChart(res.columns, res.rows);
+    h += `<div style="margin-top:12px">${renderTable(res.columns, res.rows)}</div>`;
+    if (res.truncated) h += `<div class="legend">Ergebnis auf ${res.row_count} Zeilen begrenzt (Auto-LIMIT).</div>`;
+  }
+  if (res.sql) h += `<details ${compact ? "open" : ""}><summary>Generiertes SQL${res.attempts.length > 1 ? ` (nach ${res.attempts.length - 1} Korrektur${res.attempts.length > 2 ? "en" : ""})` : ""}</summary><pre class="sql" style="margin-top:8px">${highlight(res.sql)}</pre></details>`;
+  const llm = res.llm || {};
+  h += `<div class="meta"><span class="pill">${nf.format(res.total_ms)} ms gesamt</span><span class="pill">${llm.calls} LLM-Aufrufe</span><span class="pill">${nf.format(llm.tokens_in + llm.tokens_out)} Tokens</span><span class="pill">${res.attempts.length} SQL-Versuch(e)</span>` +
+    (compact ? "" : `<button class="ghost" id="cmpbtn">Mit ${res.mode === "naive" ? "Agenten-Pipeline" : "naivem Einzelprompt"} vergleichen</button>`) + `</div>`;
+  target.innerHTML = h;
+  target.querySelectorAll("[data-opt]").forEach(b => b.onclick = () => ask(`${res.question} – ${b.dataset.opt}`, { clarified: true }));
+  const cb = target.querySelector("#cmpbtn");
+  if (cb) cb.onclick = () => compare(res);
+}
+
+function renderTrace(res) {
+  const icons = { planner: "Planner", retriever: "Retriever", coder: "Coder", sandbox: "Sandbox", reflector: "Reflector", guardrails: "Guardrails", summarizer: "Summarizer", system: "System" };
+  $("#trace").className = "";
+  $("#trace").innerHTML = `<ul class="timeline">` + res.steps.map((s, k) => {
+    const d = s.data || {};
+    let extra = "";
+    if (d.sql) {
+      const open = s.status !== "ok" || s.agent === "reflector" || s.agent === "coder" && res.mode === "naive";
+      extra += `<details ${open ? "open" : ""}><summary>SQL</summary><pre class="sql">${highlight(d.sql)}</pre></details>`;
+    }
+    if (s.agent === "planner" && d.intent !== undefined) extra += `<details><summary>Plan (JSON)</summary><pre>${esc(JSON.stringify(d, null, 2))}</pre></details>`;
+    if (d.ddl) extra += `<details><summary>Prompt-Kontext: Teilschema + Semantic Layer</summary><pre>${esc(d.ddl)}\n\n${esc(d.semantic_context)}</pre></details>`;
+    if (d.plan && d.plan.length) extra += `<details><summary>Ausführungsplan (Query-Cost)</summary><pre>${esc(d.plan.join("\n"))}</pre></details>`;
+    return `<li class="st-${s.status}"><span class="dot"></span><span class="step-ms">${s.ms ? nf.format(s.ms) + " ms" : ""}</span>
+      <div class="step-title">${esc(s.title)}</div>
+      ${s.detail ? `<div class="step-detail">${esc(s.detail)}</div>` : ""}
+      ${extra ? `<div class="step-data">${extra}</div>` : ""}</li>`;
+  }).join("") + `</ul>`;
+}
+
+function renderSchema(res) {
+  const all = (state.info?.tables || []).map(t => t.name);
+  const sel = {};
+  (res?.schema?.selected || []).forEach(t => sel[t.name] = t.reason);
+  const naive = res?.mode === "naive";
+  $("#schema").innerHTML = `<div class="tables">` + all.map(t => {
+    const cls = sel[t] ? (sel[t].startsWith("Join") ? "join" : "sel") : "";
+    return `<span class="tpill ${cls}" title="${esc(sel[t] || "nicht ausgewählt")}">${esc(t)}</span>`;
+  }).join("") + `</div>` + (res?.schema ? `<div class="legend" style="margin-top:10px">${naive ? `Naiver Modus: alle ${all.length} Tabellen im Prompt, ohne Beschreibungen.` : `${Object.keys(sel).length} von ${res.schema.total} Tabellen im Prompt.` + (res.schema.joins?.length ? ` Joins: ${res.schema.joins.map(esc).join(" · ")}` : "")}</div>` : "");
+}
+
+function renderCtx() {
+  const n = state.history.length;
+  $("#ctx").innerHTML = n ? `<span>Dialogkontext: ${n} vorherige Frage(n) werden für Anschlussfragen mitgegeben.</span><button class="ghost" id="reset">Neue Unterhaltung</button>` : "";
+  const r = $("#reset"); if (r) r.onclick = () => { state.history = []; renderCtx(); };
+}
+
+async function ask(question, opts = {}) {
+  if (state.busy || !question.trim()) return;
+  state.busy = true;
+  $("#q").value = question;
+  $("#go").disabled = true; $("#go").innerHTML = `<span class="spinner"></span>Analysiere…`;
+  $("#comparecard").style.display = "none";
+  $("#trace").className = "empty"; $("#trace").textContent = "Agenten arbeiten…";
+  try {
+    const res = await api("/api/ask", { question, role: $("#role").value, mode: state.mode, history: state.history, clarified: !!opts.clarified });
+    state.last = res;
+    renderResult(res, $("#result"));
+    renderTrace(res);
+    renderSchema(res);
+    if (res.status === "ok" && res.sql && res.mode === "agent") { state.history.push({ question, sql: res.sql }); state.history = state.history.slice(-3); }
+    renderCtx();
+  } catch (e) {
+    $("#result").innerHTML = `<div class="status s-error">Fehler</div><p>${esc(e)}</p>`;
+  } finally {
+    state.busy = false; $("#go").disabled = false; $("#go").textContent = "Fragen";
+  }
+}
+
+async function compare(res) {
+  const other = res.mode === "naive" ? "agent" : "naive";
+  const card = $("#comparecard");
+  card.style.display = ""; card.innerHTML = `<h2>Vergleich</h2><div class="empty">Läuft…</div>`;
+  const o = await api("/api/ask", { question: res.question, role: res.role, mode: other, history: [], clarified: true });
+  const L = res.mode === "agent" ? res : o, R = res.mode === "agent" ? o : res;
+  card.innerHTML = `<h2>Vergleich: gleiche Frage, zwei Architekturen</h2><div class="compare"><div><h3>Agenten-Pipeline</h3><div id="cmpL"></div></div><div><h3>Naiver Einzelprompt</h3><div id="cmpR"></div></div></div>`;
+  renderResult(L, $("#cmpL"), true); renderResult(R, $("#cmpR"), true);
+}
+
+async function init() {
+  const info = await api("/api/info");
+  state.info = info;
+  $("#provider").textContent = "LLM: " + info.provider;
+  $("#role").innerHTML = info.roles.map(r => `<option value="${r.id}" title="${esc(r.description)}">${esc(r.label)}</option>`).join("");
+  $("#examples").innerHTML = info.examples.map(e => `<button class="chip" type="button">${esc(e)}</button>`).join("");
+  $("#examples").querySelectorAll(".chip").forEach(c => c.onclick = () => { state.history = []; ask(c.textContent); });
+  if (info.offline) $("#banner").innerHTML = `<div class="banner"><b>Offline-Demo-Modus:</b> Kein API-Key gefunden. MCP-Server, Schema Linking, Guardrails und Korrekturschleife laufen echt, die LLM-Antworten für die Beispielfragen sind vorbereitet. Für freie Fragen einen Key in <code>.env</code> eintragen (siehe README).</div>`;
+  renderSchema(null);
+}
+
+$("#form").onsubmit = e => { e.preventDefault(); ask($("#q").value); };
+$("#mode").querySelectorAll("button").forEach(b => b.onclick = () => {
+  $("#mode").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  state.mode = b.dataset.mode;
+});
+document.querySelectorAll("[data-sql]").forEach(b => b.onclick = () => { $("#rawsql").value = b.dataset.sql; $("#runsql").click(); });
+$("#runsql").onclick = async () => {
+  const r = await api("/api/sql", { sql: $("#rawsql").value, role: $("#role").value });
+  $("#sqlout").innerHTML = r.ok
+    ? `<div class="status s-ok">Ausgeführt · ${r.row_count} Zeilen · Rolle: ${esc($("#role").selectedOptions[0].text)}</div>${renderTable(r.columns, r.rows)}<div class="legend">${(r.applied_policies || []).map(esc).join(" · ")}</div>`
+    : `<div class="status s-error">Blockiert (${esc(r.stage)})</div><div class="step-detail" style="color:var(--err)">${esc(r.error)}</div>`;
+};
+init();
+</script>
 </body>
 </html>
