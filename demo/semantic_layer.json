@@ -104,5 +104,123 @@
     "monat":     {"synonyms": ["monat", "monate", "monatlich", "pro monat", "verlauf", "entwicklung", "trend"], "sql": "strftime('%Y-%m', o.ord_dt)", "tables": ["orders"]},
     "quartal":   {"synonyms": ["quartal", "quartale", "quartalsweise", "q1", "q2", "q3", "q4"], "sql": "strftime('%Y', o.ord_dt) || '-Q' || ((CAST(strftime('%m', o.ord_dt) AS INTEGER) + 2) / 3)", "tables": ["orders"]},
     "jahr":      {"synonyms": ["jahr", "jahre", "jaehrlich", "jährlich", "2025", "2026"], "sql": "strftime('%Y', o.ord_dt)", "tables": ["orders"]}
+  },
+
+  "tables": {
+    "regions": {
+      "description": "Vertriebsregionen (Nord, Süd, West, Ost).",
+      "synonyms": ["region", "gebiet", "vertriebsgebiet"],
+      "columns": {"region_id": "ID der Region", "region_name": "Name der Region: 'Nord','Süd','West','Ost'"}
+    },
+    "customers": {
+      "description": "Kundenstamm (Privat- und Geschäftskunden).",
+      "synonyms": ["kunde", "kunden", "käufer", "abnehmer", "customer"],
+      "columns": {
+        "cust_id": "Kunden-ID", "cust_name": "Name des Kunden bzw. der Firma",
+        "email": "E-Mail-Adresse (personenbezogen, maskiert fuer Nicht-Admins)",
+        "city": "Stadt", "region_id": "Region des Kunden (FK regions)",
+        "segment": "Kundensegment: 'B2B' (Geschäftskunde) oder 'B2C' (Privatkunde)",
+        "signup_dt": "Registrierungsdatum YYYY-MM-DD"
+      }
+    },
+    "products": {
+      "description": "Produktkatalog mit Kategorie, Einkaufs- und Listenpreis.",
+      "synonyms": ["produkt", "artikel", "ware", "sortiment", "kategorie", "warengruppe"],
+      "columns": {
+        "prod_id": "Produkt-ID", "prod_name": "Produktname",
+        "category": "Kategorie: 'Elektronik','Haushalt','Garten','Sport','Bücher'",
+        "unit_cost": "Einkaufspreis (Stückkosten) in EUR", "list_prc": "Listenverkaufspreis in EUR",
+        "sup_id": "Lieferant (FK suppliers)"
+      }
+    },
+    "orders": {
+      "description": "Bestellungen (Kopfdaten): Datum, Status und Vertriebskanal.",
+      "synonyms": ["bestellung", "bestellungen", "auftrag", "aufträge", "order", "kauf", "umsatz"],
+      "columns": {
+        "ord_id": "Bestell-ID", "cust_id": "bestellender Kunde (FK customers)",
+        "ord_dt": "Bestelldatum YYYY-MM-DD",
+        "status": "Status: 'delivered' (geliefert), 'cancelled' (storniert), 'returned' (retourniert)",
+        "channel": "Vertriebskanal: 'web','app','shop'"
+      }
+    },
+    "order_items": {
+      "description": "Bestellpositionen: welches Produkt in welcher Menge zu welchem Wert.",
+      "synonyms": ["position", "positionen", "umsatz", "verkauf", "menge", "stück", "umsatzzeile"],
+      "columns": {
+        "item_id": "Positions-ID", "ord_id": "Bestellung (FK orders)", "prod_id": "Produkt (FK products)",
+        "qty": "Menge (Stück)",
+        "f_sal_gross": "Bruttopositionswert vor Rabatt in EUR (= Listenpreis x Menge)",
+        "disc_amt": "Rabattbetrag der Position in EUR"
+      }
+    },
+    "refunds": {
+      "description": "Erstattungen zu Bestellungen (Retouren und Kulanz).",
+      "synonyms": ["erstattung", "rückerstattung", "gutschrift", "retoure", "refund"],
+      "columns": {
+        "ref_id": "Erstattungs-ID", "ord_id": "Bestellung (FK orders)", "ref_amt": "erstatteter Betrag EUR",
+        "ref_dt": "Datum der Erstattung", "reason": "Grund: 'Retoure' oder 'Kulanz'"
+      }
+    },
+    "suppliers": {
+      "description": "Lieferanten der Produkte.",
+      "synonyms": ["lieferant", "lieferanten", "zulieferer", "supplier", "hersteller"],
+      "columns": {"sup_id": "Lieferanten-ID", "sup_name": "Name", "country": "Land"}
+    },
+    "employees": {
+      "description": "Mitarbeitende des Unternehmens mit Abteilung.",
+      "synonyms": ["mitarbeiter", "mitarbeitende", "angestellte", "personal", "abteilung", "employee"],
+      "columns": {"emp_id": "Mitarbeiter-ID", "emp_name": "Name", "dept": "Abteilung", "hire_dt": "Eintrittsdatum", "region_id": "Region (FK regions)"}
+    },
+    "warehouses": {
+      "description": "Lagerstandorte.",
+      "synonyms": ["lager", "lagerstandort", "warehouse", "standort"],
+      "columns": {"wh_id": "Lager-ID", "wh_name": "Name des Lagers", "region_id": "Region (FK regions)"}
+    },
+    "stock_levels": {
+      "description": "Aktueller Lagerbestand je Lager und Produkt.",
+      "synonyms": ["bestand", "lagerbestand", "inventar", "vorrat", "stock"],
+      "columns": {"wh_id": "Lager (FK warehouses)", "prod_id": "Produkt (FK products)", "qty_on_hand": "Bestand in Stück", "last_upd": "Stand"}
+    },
+    "mkt_campaigns": {
+      "description": "Marketingkampagnen mit Kanal, Laufzeit und Budget.",
+      "synonyms": ["kampagne", "kampagnen", "marketing", "werbung", "budget", "campaign"],
+      "columns": {"camp_id": "Kampagnen-ID", "camp_name": "Name", "channel": "Werbekanal", "start_dt": "Start", "end_dt": "Ende", "budget_eur": "Budget in EUR"}
+    },
+    "web_sessions": {
+      "description": "Besuche (Sessions) von Kunden im Webshop.",
+      "synonyms": ["session", "sessions", "besuch", "besuche", "seitenaufrufe", "traffic", "gerät"],
+      "columns": {"sess_id": "Session-ID", "cust_id": "Kunde (FK customers)", "sess_dt": "Datum", "device": "Gerät: 'desktop','mobile','tablet'", "page_views": "Seitenaufrufe"}
+    },
+    "support_tickets": {
+      "description": "Kundenservice-Tickets.",
+      "synonyms": ["ticket", "tickets", "support", "beschwerde", "kundenservice", "anfrage"],
+      "columns": {"tkt_id": "Ticket-ID", "cust_id": "Kunde (FK customers)", "opened_dt": "Eröffnet am", "prio": "Priorität: 'niedrig','mittel','hoch'", "cat": "Kategorie des Anliegens", "resolved_flag": "1 = gelöst, 0 = offen"}
+    }
+  },
+
+  "roles": {
+    "admin": {
+      "label": "Controlling (Vollzugriff)",
+      "description": "Sieht alle Regionen. Keine Maskierung.",
+      "row_filters": {},
+      "masked_columns": []
+    },
+    "vertrieb_sued": {
+      "label": "Vertriebsleitung Süd",
+      "description": "Row-Level Security: nur Region Süd (region_id = 2). Column-Level Security: E-Mail maskiert.",
+      "row_filters": {
+        "regions": "region_id = 2",
+        "customers": "region_id = 2",
+        "orders": "cust_id IN (SELECT cust_id FROM main.customers WHERE region_id = 2)",
+        "order_items": "ord_id IN (SELECT o.ord_id FROM main.orders o JOIN main.customers c ON c.cust_id = o.cust_id WHERE c.region_id = 2)",
+        "refunds": "ord_id IN (SELECT o.ord_id FROM main.orders o JOIN main.customers c ON c.cust_id = o.cust_id WHERE c.region_id = 2)",
+        "web_sessions": "cust_id IN (SELECT cust_id FROM main.customers WHERE region_id = 2)",
+        "support_tickets": "cust_id IN (SELECT cust_id FROM main.customers WHERE region_id = 2)",
+        "employees": "region_id = 2",
+        "warehouses": "region_id = 2",
+        "stock_levels": "wh_id IN (SELECT wh_id FROM main.warehouses WHERE region_id = 2)"
+      },
+      "masked_columns": ["customers.email"]
+    }
   }
 }
