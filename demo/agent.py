@@ -138,3 +138,180 @@ class Trace:
 # ---------------------------------------------------------------------------
 # Agent
 # ---------------------------------------------------------------------------
+class Text2SQLAgent:
+    def __init__(self, llm: BaseLLM = None):
+        config.ensure_db()
+        self.llm = llm or get_llm()
+        self.sem = config.load_semantic_layer()
+        self._clients = {}
+        self._lock = threading.Lock()
+
+    def mcp(self, role: str) -> MCPClient:
+        with self._lock:
+            c = self._clients.get(role)
+            if c is None or c.proc.poll() is not None:
+                c = MCPClient(role)
+                self._clients[role] = c
+            return c
+
+    def close(self):
+        for c in self._clients.values():
+            c.close()
+
+    # -- Kataloge fuer den Planner ------------------------------------------
+    def _catalog(self) -> str:
+        m = "\n".join(f"- {k}: {v['label']} - {v['description']}" for k, v in self.sem["metrics"].items())
+        d = ", ".join(self.sem["dimensions"].keys())
+        t = "\n".join(f"- {k}: {v['description']}" for k, v in self.sem["tables"].items())
+        r = "\n".join(f"- {x}" for x in self.sem["rules"])
+        return f"Kennzahl-Katalog:\n{m}\n\nDimensionen: {d}\n\nTabellen:\n{t}\n\nRegeln:\n{r}"
+
+    # -----------------------------------------------------------------------
+    def ask(self, question: str, role: str = "admin", mode: str = "agent", history=None, clarified=False) -> dict:
+        t_start = time.perf_counter()
+        n_calls_before = len(self.llm.calls)
+        trace = Trace()
+        res = {"question": question, "role": role, "mode": mode, "status": "ok", "answer": "",
+               "sql": None, "columns": [], "rows": [], "row_count": 0, "truncated": False,
+               "attempts": [], "schema": None, "policies": [], "clarification": None}
+        try:
+            mcp = self.mcp(role)
+            if mode == "naive":
+                self._run_naive(question, mcp, trace, res)
+            else:
+                self._run_agent(question, mcp, trace, res, history, clarified)
+        except LLMError as e:
+            res["status"] = "error"
+            res["answer"] = f"LLM nicht erreichbar: {e}"
+            trace.add("system", "Fehler bei der LLM-Anfrage", "error", str(e))
+        except Exception as e:  # robuste Demo: Fehler anzeigen statt abstuerzen
+            res["status"] = "error"
+            res["answer"] = f"Interner Fehler: {type(e).__name__}: {e}"
+            trace.add("system", "Interner Fehler", "error", str(e))
+        calls = self.llm.calls[n_calls_before:]
+        res["steps"] = trace.steps
+        res["llm"] = {"provider": self.llm.describe(), "calls": len(calls),
+                      "tokens_in": sum(c["tokens_in"] for c in calls),
+                      "tokens_out": sum(c["tokens_out"] for c in calls),
+                      "llm_ms": sum(c["ms"] for c in calls)}
+        res["total_ms"] = round((time.perf_counter() - t_start) * 1000)
+        return res
+
+    # -- Volle Agenten-Pipeline ---------------------------------------------
+    def _run_agent(self, question, mcp, trace, res, history, clarified):
+        meta = {"question": question, "clarified": clarified}
+
+        # [1] Planner
+        t0 = time.perf_counter()
+        prompt = (f"{self._catalog()}\n\n{history_block(history)}"
+                  f"{'Der Nutzer hat seine Frage bereits praezisiert. Nicht erneut nachfragen.' if clarified else ''}\n"
+                  f"Frage: {question}")
+        raw = self.llm.complete("planner", PLANNER_SYSTEM, prompt, meta)
+        try:
+            plan = extract_json(raw)
+        except (ValueError, json.JSONDecodeError):
+            plan = {"action": "proceed", "intent": question, "metrics": [], "dimensions": [], "filters": [], "steps": []}
+        action = plan.get("action", "proceed")
+        if clarified and action == "clarify":
+            action = "proceed"
+        res["plan"] = plan
+        ms = round((time.perf_counter() - t0) * 1000)
+        if action == "clarify":
+            trace.add("planner", "Planner: Frage ist mehrdeutig, Rueckfrage", "warn", plan.get("reason", ""), plan, ms)
+            res["status"] = "clarify"
+            res["clarification"] = {"question": plan.get("clarification") or "Bitte praezisieren Sie die Frage.",
+                                    "options": plan.get("options") or []}
+            res["answer"] = res["clarification"]["question"]
+            return
+        if action == "reject":
+            trace.add("planner", "Planner: Anfrage abgelehnt", "error", plan.get("reason", ""), plan, ms)
+            res["status"] = "rejected"
+            res["answer"] = plan.get("reason") or "Diese Anfrage kann nicht bearbeitet werden."
+            return
+        trace.add("planner", "Planner: Intention und Kennzahlen bestimmt", "ok", plan.get("intent", ""), plan, ms)
+
+        # [2] Retriever (Schema Linking ueber MCP)
+        t0 = time.perf_counter()
+        terms = " ".join(plan.get("metrics", []) + plan.get("dimensions", []))
+        link = mcp.call("search_schema", question=f"{question} {terms}".strip())
+        selected = [t["name"] for t in link["tables"]]
+        res["schema"] = {"selected": link["tables"], "total": link["total_tables"], "joins": link["joins"],
+                         "metrics": link["metrics"], "dimensions": link["dimensions"]}
+        trace.add("retriever", f"Retriever: {len(selected)} von {link['total_tables']} Tabellen ausgewaehlt (MCP search_schema)",
+                  "ok", ", ".join(selected),
+                  {"tables": link["tables"], "joins": link["joins"], "metrics": link["metrics"],
+                   "dimensions": link["dimensions"], "ddl": link["ddl"], "semantic_context": link["semantic_context"]},
+                  round((time.perf_counter() - t0) * 1000))
+
+        context = (f"Schema (nur relevante Tabellen):\n{link['ddl']}\n\n"
+                   f"Join-Bedingungen: {'; '.join(link['joins']) or '-'}\n\n"
+                   f"Semantic Layer:\n{link['semantic_context']}\n\n")
+
+        # [3] Coder
+        t0 = time.perf_counter()
+        prompt = (f"{context}{history_block(history)}Plan:\n{json.dumps(plan, ensure_ascii=False)}\n\n"
+                  f"Frage: {question}")
+        sql = extract_sql(self.llm.complete("coder", CODER_SYSTEM, prompt, meta))
+        trace.add("coder", "Coder: SQL-Entwurf erzeugt", "ok", "", {"sql": sql}, round((time.perf_counter() - t0) * 1000))
+
+        # [4]-[6] Sandbox + Self-Correction + Ausfuehrung
+        result = None
+        empty_checked = False
+        for attempt in range(1, config.MAX_CORRECTIONS + 2):
+            t0 = time.perf_counter()
+            v = mcp.call("validate_sql", sql=sql)
+            if v.get("ok"):
+                r = mcp.call("run_query", sql=sql, max_rows=config.MAX_ROWS)
+            else:
+                r = v
+            ms = round((time.perf_counter() - t0) * 1000)
+            rec = {"attempt": attempt, "sql": sql, "ok": r.get("ok", False), "stage": r.get("stage"),
+                   "error": r.get("error")}
+            res["attempts"].append(rec)
+            problem = None
+            if not r.get("ok"):
+                problem = f"[{r.get('stage')}] {r.get('error')}"
+                trace.add("sandbox", f"Sandbox: Versuch {attempt} fehlgeschlagen", "error", problem,
+                          {"sql": sql, "stage": r.get("stage")}, ms)
+            elif not empty_checked and plausibility_issue(r):
+                empty_checked = True
+                problem = "[result] " + plausibility_issue(r) + (
+                    " Pruefe Filterwerte (Schreibweise laut Schema, Datumsformat, Zeitraum). "
+                    "Wenn das Ergebnis korrekt ist, gib dieselbe Abfrage unveraendert zurueck.")
+                trace.add("sandbox", f"Sandbox: Versuch {attempt} ausgefuehrt, Ergebnis unplausibel", "warn",
+                          problem, {"sql": sql}, ms)
+            else:
+                trace.add("sandbox", f"Sandbox: Versuch {attempt} erfolgreich ({r['row_count']} Zeilen, {r['elapsed_ms']} ms)",
+                          "ok", "; ".join(r.get("warnings", [])), {"sql": r["sql"], "plan": r.get("plan", [])}, ms)
+                result = r
+                break
+
+            if attempt > config.MAX_CORRECTIONS:
+                if r.get("ok"):
+                    result = r
+                break
+            # [5] Reflector
+            t0 = time.perf_counter()
+            prompt = (f"{context}Frage: {question}\n\nPlan: {json.dumps(plan, ensure_ascii=False)}\n\n"
+                      f"Fehlgeschlagene Abfrage (Versuch {attempt}):\n```sql\n{sql}\n```\n\nFehlermeldung:\n{problem}")
+            raw = self.llm.complete("reflector", REFLECTOR_SYSTEM, prompt,
+                                    dict(meta, attempt=attempt, error=problem, sql=sql))
+            new_sql = extract_sql(raw)
+            diag = extract_diagnosis(raw)
+            rec["diagnosis"] = diag
+            trace.add("reflector", f"Reflector: Korrektur {attempt}", "ok", diag, {"sql": new_sql},
+                      round((time.perf_counter() - t0) * 1000))
+            if r.get("ok") and new_sql.strip() == sql.strip():
+                result = r  # leeres Ergebnis ist plausibel
+                break
+            sql = new_sql
+
+        if result is None:
+            res["status"] = "error"
+            res["sql"] = sql
+            res["answer"] = ("Die Abfrage konnte auch nach mehreren Korrekturversuchen nicht erfolgreich ausgefuehrt werden. "
+                             "Bitte formulieren Sie die Frage anders.")
+            return
+        self._finish(question, plan.get("intent", ""), result, trace, res)
+
+    # -- Naiver Einzelprompt (Baseline) ---------------------------------------
