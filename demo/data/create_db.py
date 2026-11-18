@@ -172,3 +172,156 @@ def rand_date(a: date, b: date) -> date:
 def umlaut_free(s: str) -> str:
     return (s.lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
             .replace("ß", "ss").replace(" ", "."))
+
+
+def build(path: str = DB_PATH) -> str:
+    # Erst im Arbeitsspeicher aufbauen, dann in einem Schritt in die Datei kopieren.
+    # So entsteht nie eine halb geschriebene Datenbank (wichtig z. B. auf Netz- oder Cloud-Laufwerken).
+    con = sqlite3.connect(":memory:")
+    con.executescript(SCHEMA)
+
+    con.executemany("INSERT INTO regions VALUES (?,?)", REGIONS)
+
+    # Lieferanten
+    sups = [(1, "Shenzhen Tech Ltd.", "China"), (2, "Haushaltswaren Krause", "Deutschland"),
+            (3, "GreenGarden B.V.", "Niederlande"), (4, "FitGear s.r.o.", "Tschechien"),
+            (5, "Verlagshaus Lindenbaum", "Deutschland")]
+    con.executemany("INSERT INTO suppliers VALUES (?,?,?)", sups)
+    sup_by_cat = {"Elektronik": 1, "Haushalt": 2, "Garten": 3, "Sport": 4, "Bücher": 5}
+
+    # Produkte
+    prods = []
+    pid = 1
+    for cat, items in PRODUCTS.items():
+        for name, cost in items:
+            list_prc = round(cost * MARKUP[cat] + 0.99, 2) - 0.0
+            prods.append((pid, name, cat, float(cost), round(list_prc, 2), sup_by_cat[cat]))
+            pid += 1
+    con.executemany("INSERT INTO products VALUES (?,?,?,?,?,?)", prods)
+
+    # Kunden (Sued ist absichtlich die groesste Region)
+    region_weights = [0.22, 0.34, 0.26, 0.18]
+    custs = []
+    for cid in range(1, 401):
+        reg = rnd.choices([1, 2, 3, 4], weights=region_weights)[0]
+        if rnd.random() < 0.25:
+            seg = "B2B"
+            name = f"{rnd.choice(COMPANIES)} {rnd.choice(['Logistik', 'Technik', 'Bau', 'Service', 'Handel'])} {rnd.choice(COMPANY_SUFFIX)}"
+            mail = f"einkauf@{umlaut_free(name.split()[0])}{cid}.de"
+        else:
+            seg = "B2C"
+            fn, ln = rnd.choice(FIRST), rnd.choice(LAST)
+            name = f"{fn} {ln}"
+            mail = f"{umlaut_free(fn)}.{umlaut_free(ln)}{cid}@mail.de"
+        custs.append((cid, name, mail, rnd.choice(CITIES[reg]), reg, seg,
+                      rand_date(date(2023, 1, 1), date(2026, 9, 30)).isoformat()))
+    con.executemany("INSERT INTO customers VALUES (?,?,?,?,?,?,?)", custs)
+    cust_seg = {c[0]: c[5] for c in custs}
+    cust_signup = {c[0]: c[6] for c in custs}
+    cust_ids = [c[0] for c in custs]
+    # Manche Kunden kaufen deutlich mehr (Pareto)
+    cust_w = [min(rnd.paretovariate(1.6), 6.0) * (3 if cust_seg[c] == "B2B" else 1) for c in cust_ids]
+
+    prods_by_cat = {}
+    for p in prods:
+        prods_by_cat.setdefault(p[2], []).append(p)
+    cats = list(PRODUCTS.keys())
+
+    orders, items, refunds = [], [], []
+    oid, iid, rid = 1, 1, 1
+    d = START
+    while d <= END:
+        # Wachstum ueber die Zeit + Wochenendeffekt
+        months = (d.year - START.year) * 12 + d.month - 1
+        base = 4.0 + months * 0.12 + (1.5 if d.weekday() >= 5 else 0)
+        if d.month in (11, 12):
+            base *= 1.5
+        n = max(0, int(rnd.gauss(base, 1.5)))
+        for _ in range(n):
+            cid = rnd.choices(cust_ids, weights=cust_w)[0]
+            if cust_signup[cid] > d.isoformat():
+                continue
+            r = rnd.random()
+            status = "cancelled" if r < 0.07 else ("returned" if r < 0.12 else "delivered")
+            channel = rnd.choices(["web", "app", "shop"], weights=[0.55, 0.3, 0.15])[0]
+            orders.append((oid, cid, d.isoformat(), status, channel))
+            total = 0.0
+            n_items = rnd.choices([1, 2, 3, 4], weights=[0.5, 0.28, 0.15, 0.07])[0]
+            cat_w = [SEASON.get(c, {}).get(d.month, 1.0) for c in cats]
+            for _ in range(n_items):
+                cat = rnd.choices(cats, weights=cat_w)[0]
+                p = rnd.choice(prods_by_cat[cat])
+                qty = rnd.choices([1, 2, 3, 5, 10], weights=[0.7, 0.17, 0.07, 0.04, 0.02])[0]
+                if cust_seg[cid] == "B2B" and rnd.random() < 0.4:
+                    qty *= 3
+                gross = round(p[4] * qty, 2)
+                disc = round(gross * rnd.choice([0, 0, 0, 0.05, 0.1, 0.15]), 2)
+                items.append((iid, oid, p[0], qty, gross, disc))
+                total += gross - disc
+                iid += 1
+            if status == "returned":
+                refunds.append((rid, oid, round(total, 2),
+                                (d + timedelta(days=rnd.randint(5, 20))).isoformat(), "Retoure"))
+                rid += 1
+            elif status == "delivered" and rnd.random() < 0.03:
+                refunds.append((rid, oid, round(total * rnd.choice([0.1, 0.2, 0.3]), 2),
+                                (d + timedelta(days=rnd.randint(3, 30))).isoformat(), "Kulanz"))
+                rid += 1
+            oid += 1
+        d += timedelta(days=1)
+
+    con.executemany("INSERT INTO orders VALUES (?,?,?,?,?)", orders)
+    con.executemany("INSERT INTO order_items VALUES (?,?,?,?,?,?)", items)
+    con.executemany("INSERT INTO refunds VALUES (?,?,?,?,?)", refunds)
+
+    # --- "Ablenkungs"-Tabellen ---------------------------------------------
+    depts = ["Vertrieb", "Logistik", "Kundenservice", "Marketing", "IT", "Controlling"]
+    emps = [(e, f"{rnd.choice(FIRST)} {rnd.choice(LAST)}", rnd.choice(depts),
+             rand_date(date(2015, 1, 1), date(2026, 6, 1)).isoformat(), rnd.randint(1, 4))
+            for e in range(1, 61)]
+    con.executemany("INSERT INTO employees VALUES (?,?,?,?,?)", emps)
+
+    whs = [(1, "Lager Hamburg", 1), (2, "Lager München", 2), (3, "Lager Dortmund", 3), (4, "Lager Leipzig", 4)]
+    con.executemany("INSERT INTO warehouses VALUES (?,?,?)", whs)
+    stock = [(w[0], p[0], rnd.randint(0, 400), "2026-10-31") for w in whs for p in prods]
+    con.executemany("INSERT INTO stock_levels VALUES (?,?,?,?)", stock)
+
+    camps = []
+    cdt = date(2025, 1, 15)
+    for c in range(1, 25):
+        camps.append((c, f"Kampagne {c:02d}", rnd.choice(["Newsletter", "Social Media", "Suchmaschine", "Print"]),
+                      cdt.isoformat(), (cdt + timedelta(days=21)).isoformat(), float(rnd.randint(2, 30) * 500)))
+        cdt += timedelta(days=27)
+    con.executemany("INSERT INTO mkt_campaigns VALUES (?,?,?,?,?,?)", camps)
+
+    sess = [(s, rnd.choice(cust_ids), rand_date(START, END).isoformat(),
+             rnd.choice(["desktop", "mobile", "tablet"]), rnd.randint(1, 30)) for s in range(1, 6001)]
+    con.executemany("INSERT INTO web_sessions VALUES (?,?,?,?,?)", sess)
+
+    tks = [(t, rnd.choice(cust_ids), rand_date(START, END).isoformat(),
+            rnd.choice(["niedrig", "mittel", "hoch"]),
+            rnd.choice(["Lieferung", "Rechnung", "Defekt", "Rücksendung", "Sonstiges"]),
+            1 if rnd.random() < 0.85 else 0) for t in range(1, 701)]
+    con.executemany("INSERT INTO support_tickets VALUES (?,?,?,?,?,?)", tks)
+
+    con.commit()
+    tmp = path + ".tmp"
+    for f in (tmp, path + "-journal", tmp + "-journal"):
+        if os.path.exists(f):
+            os.remove(f)
+    dest = sqlite3.connect(tmp)
+    dest.execute("PRAGMA journal_mode = OFF")
+    con.backup(dest)
+    dest.close()
+    con.close()
+    os.replace(tmp, path)
+    return path
+
+
+if __name__ == "__main__":
+    p = build()
+    con = sqlite3.connect(p)
+    tabs = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+    print(f"Datenbank erstellt: {p}")
+    for t in tabs:
+        print(f"  {t:<16} {con.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]:>6} Zeilen")
