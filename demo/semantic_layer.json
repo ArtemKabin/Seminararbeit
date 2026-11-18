@@ -1,0 +1,108 @@
+{
+  "_comment": "Semantic Layer (Kap. 4.3): verbindliche Definitionen von Kennzahlen, Dimensionen und Geschaeftsregeln. Das LLM darf Kennzahlen nicht selbst erfinden, sondern muss diese Formeln verwenden.",
+  "company": "Nordlicht Handel GmbH (fiktiv)",
+  "reference_date": "2026-11-18",
+  "sql_dialect": "SQLite",
+
+  "rules": [
+    "Stornierte Bestellungen (orders.status = 'cancelled') zaehlen NIE zu Umsatz, Marge oder Bestellanzahl.",
+    "Datumsspalten sind TEXT im Format YYYY-MM-DD. Fuer Monate strftime('%Y-%m', ...), fuer Jahre strftime('%Y', ...) verwenden.",
+    "Heutiges Datum ist 2026-11-18. 'Letztes Quartal' = 2026-Q3 (2026-07-01 bis 2026-09-30). 'Dieses Jahr' = 2026, 'letztes Jahr' = 2025. Daten liegen bis 2026-10-31 vor.",
+    "Geldbetraege sind in EUR. Ergebnisse mit ROUND(..., 2) runden.",
+    "Erstattungen (refunds) werden pro Bestellung erfasst. Nie direkt mit order_items joinen und dann summieren (Mehrfachzaehlung), sondern vorher pro Bestellung aggregieren.",
+    "Spaltenaliase im Ergebnis auf Deutsch und sprechend benennen (z. B. nettoumsatz_eur, region)."
+  ],
+
+  "aliases": {
+    "orders": "o", "order_items": "oi", "customers": "c", "products": "p",
+    "regions": "rg", "refunds": "r"
+  },
+
+  "metrics": {
+    "nettoumsatz": {
+      "label": "Nettoumsatz (EUR)",
+      "synonyms": ["umsatz", "nettoumsatz", "revenue", "erloes", "erlös", "verkaufszahlen", "sales", "einnahmen", "umgesetzt", "verkauft"],
+      "sql": "ROUND(SUM(oi.f_sal_gross - oi.disc_amt), 2)",
+      "tables": ["order_items", "orders"],
+      "filter": "o.status <> 'cancelled'",
+      "description": "Bruttoverkaufswert der Positionen minus Rabatt, ohne stornierte Bestellungen. Erstattungen sind NICHT abgezogen."
+    },
+    "bruttoumsatz": {
+      "label": "Bruttoumsatz vor Rabatt (EUR)",
+      "synonyms": ["bruttoumsatz", "brutto", "listenumsatz", "gross"],
+      "sql": "ROUND(SUM(oi.f_sal_gross), 2)",
+      "tables": ["order_items", "orders"],
+      "filter": "o.status <> 'cancelled'",
+      "description": "Summe der Positionswerte vor Rabatt, ohne Stornos."
+    },
+    "rabatt": {
+      "label": "Gewaehrter Rabatt (EUR)",
+      "synonyms": ["rabatt", "rabatte", "nachlass", "discount"],
+      "sql": "ROUND(SUM(oi.disc_amt), 2)",
+      "tables": ["order_items", "orders"],
+      "filter": "o.status <> 'cancelled'",
+      "description": "Summe aller gewaehrten Rabatte."
+    },
+    "marge": {
+      "label": "Rohertrag / Marge (EUR)",
+      "synonyms": ["marge", "rohertrag", "deckungsbeitrag", "gewinn", "profit", "margin", "ertrag"],
+      "sql": "ROUND(SUM(oi.f_sal_gross - oi.disc_amt - oi.qty * p.unit_cost), 2)",
+      "tables": ["order_items", "orders", "products"],
+      "filter": "o.status <> 'cancelled'",
+      "description": "Nettoumsatz minus Einkaufskosten (Menge x Stueckkosten)."
+    },
+    "anzahl_bestellungen": {
+      "label": "Anzahl Bestellungen",
+      "synonyms": ["bestellungen", "anzahl bestellungen", "auftraege", "aufträge", "orders", "bestellanzahl"],
+      "sql": "COUNT(DISTINCT o.ord_id)",
+      "tables": ["orders"],
+      "filter": "o.status <> 'cancelled'",
+      "description": "Anzahl nicht stornierter Bestellungen."
+    },
+    "warenkorb": {
+      "label": "Durchschnittlicher Warenkorb (EUR)",
+      "synonyms": ["warenkorb", "durchschnittlicher bestellwert", "bestellwert", "aov", "average order value"],
+      "sql": "ROUND(SUM(oi.f_sal_gross - oi.disc_amt) / COUNT(DISTINCT o.ord_id), 2)",
+      "tables": ["order_items", "orders"],
+      "filter": "o.status <> 'cancelled'",
+      "description": "Nettoumsatz geteilt durch Anzahl Bestellungen."
+    },
+    "erstattungen": {
+      "label": "Erstattungen (EUR)",
+      "synonyms": ["erstattung", "erstattungen", "rueckerstattung", "rückerstattung", "refund", "refunds", "gutschrift"],
+      "sql": "ROUND(SUM(r.ref_amt), 2)",
+      "tables": ["refunds"],
+      "filter": "",
+      "description": "Summe der erstatteten Betraege (Retouren und Kulanz). Zeitbezug ueber refunds.ref_dt."
+    },
+    "retourenquote": {
+      "label": "Retourenquote (%)",
+      "synonyms": ["retourenquote", "retouren", "ruecksendequote", "rücksendequote", "return rate", "retoure"],
+      "sql": "ROUND(100.0 * SUM(CASE WHEN o.status = 'returned' THEN 1 ELSE 0 END) / COUNT(*), 2)",
+      "tables": ["orders"],
+      "filter": "o.status <> 'cancelled'",
+      "description": "Anteil retournierter an allen nicht stornierten Bestellungen in Prozent."
+    },
+    "anzahl_kunden": {
+      "label": "Anzahl aktiver Kunden",
+      "synonyms": ["kunden", "anzahl kunden", "kundenanzahl", "customers", "kaeufer", "käufer"],
+      "sql": "COUNT(DISTINCT o.cust_id)",
+      "tables": ["orders"],
+      "filter": "o.status <> 'cancelled'",
+      "description": "Kunden mit mindestens einer nicht stornierten Bestellung im Zeitraum."
+    }
+  },
+
+  "dimensions": {
+    "region":    {"synonyms": ["region", "regionen", "gebiet", "vertriebsgebiet"], "sql": "rg.region_name", "tables": ["regions", "customers"]},
+    "kategorie": {"synonyms": ["kategorie", "kategorien", "warengruppe", "produktkategorie", "sortiment"], "sql": "p.category", "tables": ["products"]},
+    "produkt":   {"synonyms": ["produkt", "produkte", "artikel", "product"], "sql": "p.prod_name", "tables": ["products"]},
+    "kunde":     {"synonyms": ["kunde", "kunden", "kundin", "customer", "abnehmer"], "sql": "c.cust_name", "tables": ["customers"]},
+    "stadt":     {"synonyms": ["stadt", "staedte", "städte", "ort", "city"], "sql": "c.city", "tables": ["customers"]},
+    "segment":   {"synonyms": ["segment", "b2b", "b2c", "geschaeftskunden", "privatkunden", "geschäftskunden"], "sql": "c.segment", "tables": ["customers"]},
+    "kanal":     {"synonyms": ["kanal", "vertriebskanal", "channel", "app", "webshop", "filiale"], "sql": "o.channel", "tables": ["orders"]},
+    "monat":     {"synonyms": ["monat", "monate", "monatlich", "pro monat", "verlauf", "entwicklung", "trend"], "sql": "strftime('%Y-%m', o.ord_dt)", "tables": ["orders"]},
+    "quartal":   {"synonyms": ["quartal", "quartale", "quartalsweise", "q1", "q2", "q3", "q4"], "sql": "strftime('%Y', o.ord_dt) || '-Q' || ((CAST(strftime('%m', o.ord_dt) AS INTEGER) + 2) / 3)", "tables": ["orders"]},
+    "jahr":      {"synonyms": ["jahr", "jahre", "jaehrlich", "jährlich", "2025", "2026"], "sql": "strftime('%Y', o.ord_dt)", "tables": ["orders"]}
+  }
+}
