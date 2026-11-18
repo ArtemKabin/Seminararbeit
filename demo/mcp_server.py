@@ -126,3 +126,86 @@ class Text2SQLServer:
         result = fn(**(args or {}))
         self._audit(name, args, result)
         return result
+
+    def handle(self, msg: dict):
+        method, mid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+        if mid is None:  # Notification (z. B. notifications/initialized)
+            return None
+        try:
+            if method == "initialize":
+                req = params.get("protocolVersion", SUPPORTED_VERSIONS[0])
+                result = {
+                    "protocolVersion": req if req in SUPPORTED_VERSIONS else SUPPORTED_VERSIONS[0],
+                    "capabilities": {"tools": {"listChanged": False}, "resources": {}},
+                    "serverInfo": SERVER_INFO,
+                    "instructions": f"Read-only Reporting-Datenbank (SQLite). Rolle: {self.role}. "
+                                    "Erst search_schema, dann validate_sql, dann run_query verwenden. "
+                                    "Kennzahlen immer gemaess get_semantic_layer berechnen.",
+                }
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": TOOLS}
+            elif method == "tools/call":
+                try:
+                    data = self.call_tool(params.get("name"), params.get("arguments") or {})
+                    is_err = isinstance(data, dict) and data.get("ok") is False
+                    result = {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, default=str)}],
+                              "isError": is_err}
+                    if isinstance(data, dict):
+                        result["structuredContent"] = json.loads(json.dumps(data, default=str))
+                except Exception as e:  # Tool-Fehler werden als Ergebnis gemeldet, nicht als Protokollfehler
+                    result = {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True}
+            elif method == "resources/list":
+                result = {"resources": RESOURCES}
+            elif method == "resources/read":
+                uri = params.get("uri")
+                if uri == "semantic://layer":
+                    text, mime = json.dumps(self.get_semantic_layer(), ensure_ascii=False, indent=2), "application/json"
+                elif uri == "schema://full":
+                    text, mime = self.index.ddl(self.index.tables), "text/plain"
+                else:
+                    return _error(mid, -32602, f"Unbekannte Resource: {uri}")
+                result = {"contents": [{"uri": uri, "mimeType": mime, "text": text}]}
+            elif method in ("prompts/list",):
+                result = {"prompts": []}
+            else:
+                return _error(mid, -32601, f"Methode nicht gefunden: {method}")
+            return {"jsonrpc": "2.0", "id": mid, "result": result}
+        except Exception as e:
+            traceback.print_exc(file=sys.stderr)
+            return _error(mid, -32603, str(e))
+
+
+def _error(mid, code, message):
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Text2SQL MCP-Server (stdio)")
+    ap.add_argument("--role", default=os.environ.get("T2S_ROLE", "admin"))
+    args = ap.parse_args()
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except AttributeError:
+            pass
+    server = Text2SQLServer(args.role)
+    print(f"[mcp] Server bereit, Rolle={args.role}", file=sys.stderr, flush=True)
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            resp = _error(None, -32700, "Parse error")
+        else:
+            resp = server.handle(msg)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False, default=str) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
