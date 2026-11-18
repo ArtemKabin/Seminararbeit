@@ -258,3 +258,105 @@ ORDER BY umsatz_2026_eur DESC""",
 
 UNSUPPORTED = ("Im Offline-Demo-Modus (ohne LLM) sind nur die Beispielfragen hinterlegt. "
                "Fuer freie Fragen bitte einen API-Key konfigurieren (siehe README).")
+
+
+def find_case(question: str):
+    qn = " " + " ".join(re.split(r"[^a-z0-9]+", normalize(question))) + " "
+    for case in CASES:
+        if any(x in qn for x in case.get("exclude", [])):
+            continue
+        if all(any(alt in qn for alt in group) for group in case["match"]):
+            return case
+    return None
+
+
+def top_n(question: str, default: int = 10) -> int:
+    m = re.search(r"top\s*(\d+)|(\d+)\s+(besten|groessten|wichtigsten|kunden)", normalize(question))
+    if m:
+        return int(m.group(1) or m.group(2))
+    return default
+
+
+def fmt(v) -> str:
+    if isinstance(v, float):
+        s = f"{v:,.2f}"
+    elif isinstance(v, int):
+        s = f"{v:,}"
+    else:
+        return str(v)
+    return s.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def generic_summary(question: str, columns: list, rows: list) -> str:
+    if not rows:
+        return "Die Abfrage hat keine Datensaetze geliefert."
+    num_idx = [i for i, _ in enumerate(columns) if all(isinstance(r[i], (int, float)) or r[i] is None for r in rows)]
+    lab_idx = [i for i in range(len(columns)) if i not in num_idx]
+    if not num_idx:
+        return f"Die Abfrage liefert {len(rows)} Zeilen."
+    if len(rows) == 1 and len(columns) <= 2:
+        v = num_idx[-1]
+        unit = " EUR" if "eur" in columns[v] else ""
+        label = f"{rows[0][1 - v]}: " if len(columns) == 2 else ""
+        return f"{label}{columns[v]} = {fmt(rows[0][v])}{unit}."
+    if not lab_idx:
+        return f"Die Abfrage liefert {len(rows)} Zeilen."
+    eur_cols = [i for i in num_idx if "eur" in columns[i] or "prozent" in columns[i]]
+    qn = normalize(question)
+    in_q = [i for i in eur_cols if columns[i].split("_")[0] in qn]
+    v = in_q[-1] if in_q else (eur_cols[0] if eur_cols else num_idx[-1])
+    l = max(lab_idx, key=lambda i: len({r[i] for r in rows}))
+    unit = " EUR" if "eur" in columns[v] else (" %" if "prozent" in columns[v] or "quote" in columns[v] else "")
+    best = max(rows, key=lambda r: r[v] or 0)
+    worst = min(rows, key=lambda r: r[v] or 0)
+    metric = columns[v].replace("_eur", "").replace("_prozent", "").replace("_", " ")
+    txt = f"Den hoechsten Wert ({metric}) hat {best[l]} mit {fmt(best[v])}{unit}"
+    if len(rows) > 1:
+        txt += f", den niedrigsten {worst[l]} mit {fmt(worst[v])}{unit}"
+    txt += f" ({len(rows)} Zeilen)."
+    if unit == " EUR" and len(rows) > 1 and any(k in columns[v] for k in ("umsatz", "marge", "erstattet")):
+        txt += f" Summe: {fmt(round(sum(r[v] or 0 for r in rows), 2))} EUR."
+    if "eur" in columns[v] and ("umsatz" in columns[v] or "marge" in columns[v]):
+        txt += " Definition laut Semantic Layer: ohne stornierte Bestellungen, nach Rabatt."
+    return txt
+
+
+class OfflineLLM(BaseLLM):
+    provider = "offline"
+    model = "demo-skript"
+
+    def describe(self):
+        return "offline (Demo-Modus ohne LLM)"
+
+    def _complete(self, task, system, prompt, meta):
+        time.sleep(0.25)  # damit die Pipeline-Schritte in der Oberflaeche sichtbar nachvollziehbar sind
+        q = meta.get("question", "")
+        case = find_case(q)
+        n = top_n(q)
+        out = ""
+        if task == "planner":
+            if case is None:
+                out = json.dumps({"action": "reject", "reason": UNSUPPORTED})
+            else:
+                plan = dict(case["plan"])
+                if meta.get("clarified") and plan.get("action") == "clarify":
+                    plan["action"] = "proceed"
+                out = json.dumps(plan, ensure_ascii=False)
+        elif task == "coder":
+            sql = case.get("broken_sql") or case["sql"]
+            out = "```sql\n" + sql.replace("{n}", str(n)) + "\n```"
+        elif task == "reflector":
+            sql = case["sql"].replace("{n}", str(n))
+            diag = case.get("diagnosis") if meta.get("attempt") == 1 and case.get("broken_sql") else \
+                "Ergebnis ist plausibel, Abfrage bleibt unveraendert."
+            out = f"Diagnose: {diag}\n```sql\n{sql}\n```"
+        elif task == "naive":
+            if case is None or case["plan"]["action"] != "proceed":
+                out = "```sql\nSELECT 'Offline-Modus: Frage nicht hinterlegt' AS hinweis\n```"
+            else:
+                sql = case.get("naive_sql") or case.get("broken_sql") or case["sql"]
+                out = "```sql\n" + sql.replace("{n}", str(n)) + "\n```"
+        elif task == "summarizer":
+            out = generic_summary(q, meta.get("columns", []), meta.get("rows", []))
+        tin = len(system + prompt) // 4
+        return out, tin, len(out) // 4
