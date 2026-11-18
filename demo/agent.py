@@ -315,3 +315,66 @@ class Text2SQLAgent:
         self._finish(question, plan.get("intent", ""), result, trace, res)
 
     # -- Naiver Einzelprompt (Baseline) ---------------------------------------
+    def _run_naive(self, question, mcp, trace, res):
+        t0 = time.perf_counter()
+        full = mcp.call("list_tables")
+        schema = mcp.read_resource("schema://full")
+        # bewusst: komplettes Schema, OHNE Beschreibungen und OHNE Semantic Layer
+        plain = "\n".join(l for l in schema.splitlines() if not l.startswith("--"))
+        plain = re.sub(r"\s+--.*", "", plain)
+        sql = extract_sql(self.llm.complete("naive", NAIVE_SYSTEM, f"Schema:\n{plain}\n\nFrage: {question}",
+                                            {"question": question}))
+        res["schema"] = {"selected": [{"name": t["name"], "score": 0, "reason": "komplettes Schema"} for t in full],
+                         "total": len(full), "joins": [], "metrics": [], "dimensions": []}
+        trace.add("coder", f"Einzelprompt: komplettes Schema ({len(full)} Tabellen), kein Semantic Layer", "ok", "",
+                  {"sql": sql}, round((time.perf_counter() - t0) * 1000))
+        t0 = time.perf_counter()
+        r = mcp.call("run_query", sql=sql, max_rows=config.MAX_ROWS)
+        res["attempts"].append({"attempt": 1, "sql": sql, "ok": r.get("ok", False), "stage": r.get("stage"), "error": r.get("error")})
+        if not r.get("ok"):
+            trace.add("sandbox", "Ausfuehrung fehlgeschlagen (keine Korrekturschleife)", "error",
+                      f"[{r.get('stage')}] {r.get('error')}", {"sql": sql}, round((time.perf_counter() - t0) * 1000))
+            res["status"] = "error"
+            res["sql"] = sql
+            res["answer"] = f"Fehler: {r.get('error')}"
+            return
+        trace.add("sandbox", f"Ausfuehrung: {r['row_count']} Zeilen", "ok", "", {"sql": r["sql"]},
+                  round((time.perf_counter() - t0) * 1000))
+        self._finish(question, "", r, trace, res, summarize=False)
+
+    # -- Ergebnis + Zusammenfassung -----------------------------------------
+    def _finish(self, question, intent, r, trace, res, summarize=True):
+        res.update({"sql": r["sql"], "columns": r["columns"], "rows": r["rows"], "row_count": r["row_count"],
+                    "truncated": r["truncated"], "policies": r.get("applied_policies", [])})
+        trace.add("guardrails", "Guardrails angewendet (MCP-Server)", "ok", "; ".join(res["policies"]), {})
+        if not summarize:
+            res["answer"] = f"{r['row_count']} Zeilen (ohne Zusammenfassung)."
+            return
+        t0 = time.perf_counter()
+        preview = [r["columns"]] + r["rows"][:30]
+        prompt = (f"Frage: {question}\nIntention: {intent}\nSQL: {r['sql']}\n"
+                  f"Ergebnis ({r['row_count']} Zeilen{', gekuerzt' if r['truncated'] else ''}):\n"
+                  + "\n".join(" | ".join(str(x) for x in row) for row in preview))
+        res["answer"] = self.llm.complete("summarizer", SUMMARIZER_SYSTEM, prompt,
+                                          {"question": question, "columns": r["columns"], "rows": r["rows"]}).strip()
+        trace.add("summarizer", "Summarizer: Antwort formuliert", "ok", "", {}, round((time.perf_counter() - t0) * 1000))
+
+    # -- Direkte SQL-Eingabe (Guardrail-Demo) ---------------------------------
+    def run_sql(self, sql: str, role: str = "admin") -> dict:
+        r = self.mcp(role).call("run_query", sql=sql, max_rows=config.MAX_ROWS)
+        return r
+
+
+if __name__ == "__main__":
+    import sys
+    q = " ".join(sys.argv[1:]) or "Wie hoch war der Umsatz pro Region im letzten Quartal?"
+    a = Text2SQLAgent()
+    out = a.ask(q)
+    for s in out["steps"]:
+        print(f"[{s['status']:>5}] {s['title']}  {s['detail'][:100]}")
+    print("\nSQL:\n" + (out["sql"] or "-"))
+    print("\n" + " | ".join(out["columns"]))
+    for row in out["rows"][:15]:
+        print(" | ".join(str(x) for x in row))
+    print("\nAntwort:", out["answer"])
+    a.close()
