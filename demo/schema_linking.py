@@ -160,3 +160,108 @@ class SchemaIndex:
             path.append(x)
             x = prev[x]
         return path[::-1]
+
+    def link(self, question: str, top_k: int = 3, min_score: float = 1.0) -> dict:
+        sem = self.match_semantics(question)
+        ranked = self.rank_tables(question)
+        reasons = {}
+        selected = []
+
+        def add(t, why):
+            if t not in selected:
+                selected.append(t)
+                reasons[t] = why
+
+        for m in sem["metrics"]:
+            for t in self.sem["metrics"][m]["tables"]:
+                add(t, f"Kennzahl '{m}' (Semantic Layer)")
+        for d in sem["dimensions"]:
+            for t in self.sem["dimensions"][d]["tables"]:
+                add(t, f"Dimension '{d}' (Semantic Layer)")
+        best = ranked[0][1] if ranked else 0
+        # relative Schwelle: schwache Treffer (z. B. Zufallstreffer bei "Kanal") nicht aufnehmen
+        threshold = max(min_score, 0.3 * best) if not (sem["metrics"] or sem["dimensions"]) else max(min_score, 0.6 * best, 4.0)
+        for t, s in ranked[:top_k]:
+            if s >= threshold:
+                add(t, f"Relevanz-Score {s}")
+        if not selected:
+            for t, _ in ranked[:top_k]:
+                add(t, "Fallback (Top-K)")
+
+        # Join-Pfade schliessen
+        added_by_join = []
+        anchor = selected[0]
+        for t in list(selected[1:]):
+            for mid in self._path(anchor, t):
+                if mid not in selected:
+                    selected.append(mid)
+                    reasons[mid] = "Join-Pfad (PruneRel)"
+                    added_by_join.append(mid)
+
+        score_of = dict(ranked)
+        joins = sorted({self.join_conds[frozenset((a, b))]
+                        for a in selected for b in selected
+                        if a < b and frozenset((a, b)) in self.join_conds})
+        return {
+            "tables": [{"name": t, "score": score_of.get(t, 0), "reason": reasons[t]} for t in selected],
+            "added_by_join": added_by_join,
+            "ranking": ranked,
+            "metrics": sem["metrics"],
+            "dimensions": sem["dimensions"],
+            "joins": joins,
+            "total_tables": len(self.tables),
+        }
+
+    # -- Prompt-Kontext ----------------------------------------------------
+    def ddl(self, tables: list, with_samples: bool = True) -> str:
+        """Kompaktes, kommentiertes DDL fuer die ausgewaehlten Tabellen."""
+        out = []
+        for t in tables:
+            meta = self.sem.get("tables", {}).get(t, {})
+            fks = {f["column"]: f for f in self.db.foreign_keys(t)}
+            lines = []
+            for c in self.db.columns(t):
+                parts = [f'  {c["name"]} {c["type"]}']
+                if c["pk"]:
+                    parts.append("PRIMARY KEY")
+                if c["name"] in fks:
+                    f = fks[c["name"]]
+                    parts.append(f"REFERENCES {f['ref_table']}({f['ref_column']})")
+                comment = meta.get("columns", {}).get(c["name"], "")
+                if with_samples and c["type"].upper() == "TEXT" and "'" not in comment and not c["name"].endswith("_dt"):
+                    vals = self.db.sample_values(t, c["name"])
+                    if vals:
+                        comment = (comment + "; " if comment else "") + "Werte: " + ", ".join(repr(v) for v in vals)
+                lines.append((" ".join(parts), comment))
+            body = []
+            for i, (line, comment) in enumerate(lines):
+                sep = "," if i < len(lines) - 1 else ""
+                body.append(line + sep + (f"  -- {comment}" if comment else ""))
+            head = f"-- {meta['description']}\n" if meta.get("description") else ""
+            out.append(f"{head}CREATE TABLE {t} (\n" + "\n".join(body) + "\n);")
+        return "\n\n".join(out)
+
+    def full_ddl_plain(self) -> str:
+        """Komplettes Schema ohne Kommentare (fuer den 'naiven' Vergleichsmodus)."""
+        out = []
+        for t in self.tables:
+            cols = ", ".join(f'{c["name"]} {c["type"]}' for c in self.db.columns(t))
+            out.append(f"CREATE TABLE {t} ({cols});")
+        return "\n".join(out)
+
+    def semantic_context(self, metrics: list, dimensions: list) -> str:
+        """Relevante Ausschnitte aus dem Semantic Layer als Prompt-Text."""
+        sem = self.sem
+        lines = ["Geschaeftsregeln:"] + [f"- {r}" for r in sem.get("rules", [])]
+        lines.append("Tabellen-Aliase: " + ", ".join(f"{t} {a}" for t, a in sem.get("aliases", {}).items()))
+        if metrics:
+            lines.append("Verbindliche Kennzahlen (genau diese Formeln verwenden):")
+            for m in metrics:
+                d = sem["metrics"][m]
+                f = f" | Pflichtfilter: {d['filter']}" if d.get("filter") else ""
+                lines.append(f"- {m} = {d['sql']}{f}  -- {d['description']}")
+        if dimensions:
+            lines.append("Dimensionen:")
+            for k in dimensions:
+                lines.append(f"- {k} = {sem['dimensions'][k]['sql']}")
+        return "\n".join(lines)
