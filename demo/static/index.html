@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mit Daten sprechen · Text2SQL-Demo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%274%27 fill=%27%230f6e64%27/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#f4f5f2; --panel:#ffffff; --ink:#18202a; --muted:#5f6b78; --line:#e1e4e0;
+  --accent:#0f6e64; --accent-soft:#dff0ec; --warn:#a15c00; --warn-soft:#fdf0dc;
+  --err:#b3261e; --err-soft:#fbe4e2; --ok:#1d7a3e; --ok-soft:#e1f3e6; --join:#5b4bb7; --join-soft:#ebe8fa;
+  --mono: ui-monospace, "Cascadia Code", Consolas, "SF Mono", monospace;
+  --sans: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans)}
+header{display:flex;align-items:center;gap:16px;padding:14px 28px;background:var(--ink);color:#fff;flex-wrap:wrap}
+header h1{font-size:18px;margin:0;font-weight:650;letter-spacing:.2px}
+header .sub{color:#aab4bf;font-size:13px}
+header .spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);white-space:nowrap}
+header .pill{background:#24303c;border-color:#36434f;color:#dfe6ec}
+header select{background:#24303c;color:#fff;border:1px solid #36434f;border-radius:8px;padding:6px 8px;font:inherit;font-size:13px}
+.seg{display:inline-flex;border:1px solid #36434f;border-radius:8px;overflow:hidden}
+.seg button{background:#24303c;color:#cfd8e0;border:0;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+.seg button.on{background:var(--accent);color:#fff}
+main{max-width:1320px;margin:0 auto;padding:24px 28px 60px}
+.search{display:flex;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 18px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.search .lbl{align-self:center;color:var(--muted);font-weight:600;white-space:nowrap}
+.search input{flex:1;border:0;outline:0;font:inherit;font-size:17px;background:transparent;min-width:0}
+button.primary{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer}
+button.primary:disabled{opacity:.5;cursor:wait}
+button.ghost{background:transparent;border:1px solid var(--line);border-radius:8px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer;color:var(--ink)}
+button.ghost:hover{border-color:var(--accent);color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 6px}
+.chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:5px 12px;font-size:13px;cursor:pointer;color:var(--ink)}
+.chip:hover{border-color:var(--accent);color:var(--accent)}
+.ctx{font-size:13px;color:var(--muted);margin:6px 2px 18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:980px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:20px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin:0 0 12px;font-weight:650}
+.question{font-size:19px;font-weight:600;margin:0 0 10px}
+.answer{font-size:16px;margin:0 0 14px}
+.status{display:inline-block;font-size:12px;font-weight:600;border-radius:6px;padding:2px 8px;margin-bottom:8px}
+.s-ok{background:var(--ok-soft);color:var(--ok)} .s-error,.s-rejected{background:var(--err-soft);color:var(--err)} .s-clarify{background:var(--warn-soft);color:var(--warn)}
+.opts{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.opts button{background:var(--warn-soft);border:1px solid #efd3a6;color:#6d3f00;border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:600;color:var(--muted);background:#fafbf9;position:sticky;top:0}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.tablewrap{max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+pre.sql{font:13px/1.55 var(--mono);background:#151c24;color:#e3e8ee;border-radius:10px;padding:12px 14px;overflow:auto;margin:0;white-space:pre-wrap}
+pre.sql .k{color:#7fd1c3} pre.sql .s{color:#f2c879} pre.sql .n{color:#c9a7ff}
+details{margin-top:12px} summary{cursor:pointer;color:var(--muted);font-size:13px;font-weight:600}
+.meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.chart svg{width:100%;height:auto;display:block}
+.timeline{list-style:none;margin:0;padding:0;position:relative}
+.timeline li{position:relative;padding:0 0 14px 26px}
+.timeline li::before{content:"";position:absolute;left:7px;top:18px;bottom:0;width:2px;background:var(--line)}
+.timeline li:last-child::before{display:none}
+.dot{position:absolute;left:0;top:3px;width:16px;height:16px;border-radius:50%;border:3px solid var(--ok);background:#fff}
+.st-error .dot{border-color:var(--err)} .st-warn .dot{border-color:var(--warn)}
+.step-title{font-weight:600;font-size:14px}
+.agent{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-right:6px}
+.step-detail{font-size:13px;color:var(--muted);margin-top:2px;word-break:break-word}
+.st-error .step-detail{color:var(--err)}
+.step-ms{float:right;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.step-data{margin-top:6px}
+.step-data pre{font:12px/1.5 var(--mono);background:#f6f7f5;border:1px solid var(--line);border-radius:8px;padding:8px 10px;max-height:260px;overflow:auto;white-space:pre-wrap;margin:6px 0 0}
+.step-data pre.sql{background:#151c24;color:#e3e8ee;border:0;max-height:none}
+.tables{display:flex;flex-wrap:wrap;gap:6px}
+.tpill{font:12px var(--mono);border-radius:6px;padding:3px 8px;background:#f0f1ee;color:#8a939c;border:1px solid transparent}
+.tpill.sel{background:var(--accent-soft);color:var(--accent);border-color:#b8ddd5;font-weight:600}
+.tpill.join{background:var(--join-soft);color:var(--join);border-color:#cfc8f2;font-weight:600}
+.legend{font-size:12px;color:var(--muted);margin-top:8px}
+.empty{color:var(--muted);text-align:center;padding:40px 10px}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:980px){.compare{grid-template-columns:1fr}}
+.compare h3{font-size:14px;margin:0 0 8px}
+textarea{width:100%;font:13px var(--mono);border:1px solid var(--line);border-radius:8px;padding:10px;min-height:70px}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid #fff;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.banner{background:var(--warn-soft);color:#6d3f00;border:1px solid #efd3a6;border-radius:10px;padding:8px 14px;font-size:13px;margin-bottom:14px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Mit Daten sprechen</h1>
+    <div class="sub">Agentische Reporting-Schnittstelle · Text2SQL · MCP · Semantic Layer · Self-Correction</div>
+  </div>
+  <div class="spacer"></div>
+  <label class="sub" for="role">Rolle</label>
+  <select id="role"></select>
+  <div class="seg" id="mode">
+    <button data-mode="agent" class="on" title="Planner, Retriever, Coder, Sandbox, Reflector">Agenten-Pipeline</button>
+    <button data-mode="naive" title="Ein Prompt, komplettes Schema, keine Korrektur">Naiver Einzelprompt</button>
+  </div>
+  <span class="pill" id="provider">LLM: …</span>
+</header>
+
+<main>
+  <div id="banner"></div>
+  <form class="search" id="form">
+    <span class="lbl">Report für</span>
+    <input id="q" autocomplete="off" placeholder="z. B. Umsatz pro Region im letzten Quartal" autofocus>
+    <button class="primary" id="go" type="submit">Fragen</button>
+  </form>
+  <div class="chips" id="examples"></div>
+  <div class="ctx" id="ctx"></div>
+
+  <div class="grid">
+    <section>
+      <div class="card" id="result"><div class="empty">Stelle eine Frage in natürlicher Sprache. Die Pipeline rechts zeigt, was im Hintergrund passiert.</div></div>
+      <div class="card" id="comparecard" style="display:none"></div>
+      <div class="card">
+        <h2>Guardrail-Test: SQL direkt an den MCP-Server</h2>
+        <textarea id="rawsql">DROP TABLE orders</textarea>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+          <button class="ghost" id="runsql">Ausführen (mit aktueller Rolle)</button>
+          <button class="ghost" data-sql="SELECT cust_name, email, city FROM customers LIMIT 5">Beispiel: E-Mail-Spalte (CLS)</button>
+          <button class="ghost" data-sql="SELECT region_id, COUNT(*) AS kunden FROM customers GROUP BY region_id">Beispiel: Kunden je Region (RLS)</button>
+          <button class="ghost" data-sql="SELECT 1; DELETE FROM orders">Beispiel: Injection</button>
+        </div>
+        <div id="sqlout" style="margin-top:10px"></div>
+      </div>
+    </section>
+    <aside>
+      <div class="card"><h2>Pipeline</h2><div id="trace" class="empty" style="padding:16px 0">Noch keine Anfrage.</div></div>
+      <div class="card"><h2>Schema Linking</h2><div id="schema"></div>
+        <div class="legend"><span class="tpill sel">ausgewählt</span> <span class="tpill join">per Join-Pfad ergänzt</span> <span class="tpill">nicht im Prompt</span></div>
+      </div>
+    </aside>
+  </div>
+</main>
+</body>
+</html>
