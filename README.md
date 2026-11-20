@@ -82,8 +82,8 @@ vorbereitet. Das ist das Backup, falls im Hörsaal kein Internet verfügbar ist.
    Rechts in der Pipeline: Retriever wählt 4 von 13 Tabellen, der erste SQL-Entwurf scheitert
    (`no such column: o.region_id`), der Reflector korrigiert, Versuch 2 klappt.
 2. **Semantic Layer vs. naiv (Kap. 3.2 / 4.3):** Button „Mit naivem Einzelprompt vergleichen“.
-   Der naive Prompt rechnet mit Bruttowerten, inklusive Stornos und Oktober, und liefert für
-   „Süd“ rund 61.800 € statt 40.554 €. Die SQL ist gültig, die Zahl aber falsch.
+   Der naive Prompt rechnet mit Bruttowerten ohne Rabatt und inklusive Stornos und liefert für
+   „Süd“ 46.185 € statt 40.554 €. Die SQL ist gültig, die Zahl aber falsch (wie in Kap. 5.3).
 3. **Disambiguation (Kap. 6.2):** „Wer sind unsere besten Kunden?“ → Rückfrage mit Optionen.
 4. **Plausibilitätsprüfung:** „Retourenquote pro Vertriebskanal“. Der erste Entwurf nutzt den
    falschen Statuswert und liefert überall 0 %, die Sandbox erkennt das und lässt korrigieren.
