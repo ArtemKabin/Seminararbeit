@@ -8,7 +8,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 622,
-    "ms": 4036,
+    "ms": 5944,
     "sql": "SELECT r.region_name, SUM(oi.f_sal_gross) AS total_revenue\nFROM regions r\nJOIN customers c ON r.region_id = c.region_id\nJOIN orders o ON c.cust_id = o.cust_id\nJOIN order_items oi ON o.ord_id = oi.ord_id\nWHERE o.ord_dt BETWEEN date('now','-3 months') AND date('now','-1 month')\nGROUP BY r.region_name",
     "error": null
   },
@@ -20,9 +20,9 @@
     "status": "ok",
     "attempts": 1,
     "llm_calls": 3,
-    "tokens": 3328,
-    "ms": 15379,
-    "sql": "SELECT \n    rg.region_name AS Region,\n    ROUND(SUM(oi.f_sal_gross - oi.disc_amt), 2) AS Nettoumsatz_eur\nFROM \n    orders o\nJOIN \n    order_items oi ON o.ord_id = oi.ord_id\nJOIN \n    customers c ON o.cust_id = c.cust_id\nJOIN \n    regions rg ON c.region_id = rg.region_id\nWHERE \n    o.ord_dt BETWEEN '2026-07-01' AND '2026-09-30'\n    AND o.status <> 'cancelled'\nGROUP BY \n    rg.region_name\nORDER BY \n    Nettoumsatz_eur DESC",
+    "tokens": 3282,
+    "ms": 15858,
+    "sql": "SELECT \n    rg.region_name AS Region,\n    ROUND(SUM(oi.f_sal_gross - oi.disc_amt), 2) AS Nettoumsatz_eur\nFROM \n    orders o\nJOIN \n    order_items oi ON o.ord_id = oi.ord_id\nJOIN \n    customers c ON o.cust_id = c.cust_id\nJOIN \n    regions rg ON c.region_id = rg.region_id\nWHERE \n    o.status <> 'cancelled'\n    AND o.ord_dt BETWEEN '2026-07-01' AND '2026-09-30'\nGROUP BY \n    rg.region_name\nORDER BY \n    Nettoumsatz_eur DESC",
     "error": null
   },
   {
@@ -34,7 +34,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 618,
-    "ms": 3781,
+    "ms": 3760,
     "sql": "SELECT \n  STRFTIME('%Y-%m', ord_dt) AS month,\n  SUM(f_sal_gross) AS total_revenue\nFROM \n  orders\nJOIN \n  order_items ON orders.ord_id = order_items.ord_id\nWHERE \n  STRFTIME('%Y', ord_dt) = '2026'\nGROUP BY \n  month\nORDER BY \n  month",
     "error": null
   },
@@ -47,7 +47,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 3075,
-    "ms": 14869,
+    "ms": 14860,
     "sql": "SELECT \n  strftime('%Y-%m', o.ord_dt) AS monat,\n  ROUND(SUM(oi.f_sal_gross - oi.disc_amt), 2) AS nettoumsatz_eur\nFROM \n  orders o\nJOIN \n  order_items oi ON o.ord_id = oi.ord_id\nWHERE \n  o.status <> 'cancelled'\n  AND strftime('%Y', o.ord_dt) = '2026'\nGROUP BY \n  monat\nORDER BY \n  monat",
     "error": null
   },
@@ -60,7 +60,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 560,
-    "ms": 2753,
+    "ms": 2775,
     "sql": "SELECT category, AVG(list_prc - unit_cost) AS margin\nFROM products\nGROUP BY category\nORDER BY margin DESC\nLIMIT 1",
     "error": null
   },
@@ -68,12 +68,12 @@
     "id": "q03",
     "question": "Welche Produktkategorie hat die höchste Marge?",
     "mode": "agent",
-    "correct": false,
+    "correct": true,
     "status": "ok",
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 2816,
-    "ms": 11499,
+    "ms": 11544,
     "sql": "SELECT p.category AS Produktkategorie, \n       ROUND(SUM(oi.f_sal_gross - oi.disc_amt - oi.qty * p.unit_cost), 2) AS Marge\nFROM order_items oi\nJOIN orders o ON oi.ord_id = o.ord_id\nJOIN products p ON oi.prod_id = p.prod_id\nWHERE o.status <> 'cancelled'\nGROUP BY p.category\nORDER BY Marge DESC\nLIMIT 1",
     "error": null
   },
@@ -86,7 +86,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 610,
-    "ms": 3750,
+    "ms": 3719,
     "sql": "SELECT c.cust_id, c.cust_name, SUM(oi.f_sal_gross) AS total_revenue\nFROM customers c\nJOIN orders o ON c.cust_id = o.cust_id\nJOIN order_items oi ON o.ord_id = oi.ord_id\nGROUP BY c.cust_id, c.cust_name\nORDER BY total_revenue DESC\nLIMIT 5",
     "error": null
   },
@@ -99,7 +99,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 3190,
-    "ms": 15957,
+    "ms": 15970,
     "sql": "WITH nettoumsatz_pro_kunde AS (\n  SELECT\n    c.cust_name AS kunde,\n    ROUND(SUM(oi.f_sal_gross - oi.disc_amt), 2) AS nettoumsatz\n  FROM\n    orders o\n  JOIN\n    order_items oi ON o.ord_id = oi.ord_id\n  JOIN\n    customers c ON o.cust_id = c.cust_id\n  WHERE\n    o.status <> 'cancelled'\n  GROUP BY\n    c.cust_name\n)\nSELECT\n  kunde,\n  nettoumsatz\nFROM\n  nettoumsatz_pro_kunde\nORDER BY\n  nettoumsatz DESC\nLIMIT 5",
     "error": null
   },
@@ -112,7 +112,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 586,
-    "ms": 3226,
+    "ms": 3217,
     "sql": "SELECT \n    orders.channel, \n    SUM(refunds.ref_amt) / SUM(orders.total_amt) AS return_rate\nFROM \n    orders\nLEFT JOIN \n    refunds ON orders.ord_id = refunds.ord_id\nGROUP BY \n    orders.channel;",
     "error": "OperationalError: no such column: orders.total_amt"
   },
@@ -125,7 +125,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 2918,
-    "ms": 14230,
+    "ms": 14151,
     "sql": "SELECT \n  o.channel AS Vertriebskanal,\n  ROUND(100.0 * SUM(CASE WHEN o.status = 'returned' THEN 1 ELSE 0 END) / COUNT(*), 2) AS Retourenquote\nFROM \n  orders o\nWHERE \n  o.ord_dt BETWEEN '2026-07-01' AND '2026-09-30'\n  AND o.status <> 'cancelled'\nGROUP BY \n  o.channel",
     "error": null
   },
@@ -138,7 +138,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 665,
-    "ms": 4657,
+    "ms": 4681,
     "sql": "SELECT \n  CASE \n    WHEN T1.segment = 'B2B' THEN 'B2B'\n    ELSE 'B2C'\n  END AS segment,\n  AVG(T2.f_sal_gross) AS avg_cart_value\nFROM \n  customers AS T1\nJOIN \n  orders AS T2 ON T1.cust_id = T2.cust_id\nJOIN \n  order_items AS T3 ON T2.ord_id = T3.ord_id\nWHERE \n  STRFTIME('%Y', T2.ord_dt) = '2026'\nGROUP BY \n  segment;",
     "error": "OperationalError: no such column: T2.f_sal_gross"
   },
@@ -151,7 +151,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 3073,
-    "ms": 14448,
+    "ms": 13140,
     "sql": "SELECT \n  c.segment AS Kundengruppe,\n  ROUND(SUM(oi.f_sal_gross - oi.disc_amt) / COUNT(DISTINCT o.ord_id), 2) AS durchschnittlicher_Warenkorb_eur\nFROM \n  orders o\nJOIN \n  order_items oi ON o.ord_id = oi.ord_id\nJOIN \n  customers c ON o.cust_id = c.cust_id\nWHERE \n  o.status <> 'cancelled' \n  AND strftime('%Y', o.ord_dt) = '2026'\nGROUP BY \n  c.segment",
     "error": null
   },
@@ -164,7 +164,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 559,
-    "ms": 2804,
+    "ms": 2805,
     "sql": "SELECT STRFTIME('%Y', ord_dt) AS year, COUNT(DISTINCT cust_id) AS num_customers\nFROM orders\nGROUP BY year",
     "error": null
   },
@@ -177,7 +177,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 2661,
-    "ms": 11215,
+    "ms": 11146,
     "sql": "SELECT \n  strftime('%Y', o.ord_dt) AS jahr,\n  COUNT(DISTINCT o.cust_id) AS anzahl_kunden\nFROM \n  orders o\nWHERE \n  o.status <> 'cancelled'\n  AND strftime('%Y', o.ord_dt) = '2026'\nGROUP BY \n  jahr\nORDER BY \n  jahr",
     "error": null
   },
@@ -190,7 +190,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 563,
-    "ms": 2744,
+    "ms": 2732,
     "sql": "SELECT SUM(ref_amt) AS total_refunds\nFROM refunds\nWHERE STRFTIME('%Y', ref_dt) = '2026'",
     "error": null
   },
@@ -203,7 +203,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 2682,
-    "ms": 12165,
+    "ms": 12057,
     "sql": "SELECT r.reason, ROUND(SUM(r.ref_amt), 2) AS erstattungen\nFROM refunds r\nJOIN orders o ON r.ord_id = o.ord_id\nWHERE o.status != 'cancelled' AND strftime('%Y', o.ord_dt) = '2026'\nGROUP BY r.reason\nORDER BY erstattungen DESC",
     "error": null
   },
@@ -216,7 +216,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 569,
-    "ms": 2787,
+    "ms": 2791,
     "sql": "SELECT cat, COUNT(*) AS open_high_priority_tickets\nFROM support_tickets\nWHERE prio = 'high' AND resolved_flag = 0\nGROUP BY cat",
     "error": null
   },
@@ -229,7 +229,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 2463,
-    "ms": 11172,
+    "ms": 11064,
     "sql": "SELECT cat AS 'Anliegen', COUNT(tkt_id) AS 'Anzahl offener Support-Tickets'\nFROM support_tickets\nWHERE prio = 'hoch' AND resolved_flag = 0\nGROUP BY cat",
     "error": null
   },
@@ -242,7 +242,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 609,
-    "ms": 3595,
+    "ms": 3574,
     "sql": "SELECT p.category, SUM(oi.f_sal_gross) AS total_revenue\nFROM order_items oi\nJOIN orders o ON oi.ord_id = o.ord_id\nJOIN products p ON oi.prod_id = p.prod_id\nWHERE STRFTIME('%Y', o.ord_dt) = '2026'\nGROUP BY p.category",
     "error": null
   },
@@ -255,7 +255,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 3121,
-    "ms": 14190,
+    "ms": 14064,
     "sql": "SELECT \n  p.category AS kategorie,\n  ROUND(SUM(oi.f_sal_gross - oi.disc_amt), 2) AS nettoumsatz_eur\nFROM \n  order_items oi\nJOIN \n  orders o ON oi.ord_id = o.ord_id\nJOIN \n  products p ON oi.prod_id = p.prod_id\nWHERE \n  o.status <> 'cancelled'\n  AND strftime('%Y', o.ord_dt) = '2026'\nGROUP BY \n  p.category\nORDER BY \n  nettoumsatz_eur DESC",
     "error": null
   },
@@ -268,7 +268,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 571,
-    "ms": 2875,
+    "ms": 2858,
     "sql": "SELECT channel, COUNT(ord_id) AS order_count\nFROM orders\nWHERE STRFTIME('%Y', ord_dt) = '2025'\nGROUP BY channel",
     "error": null
   },
@@ -281,7 +281,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 2554,
-    "ms": 11622,
+    "ms": 11787,
     "sql": "SELECT o.channel AS vertriebskanal, COUNT(DISTINCT o.ord_id) AS anzahl_bestellungen\nFROM orders o\nWHERE o.status <> 'cancelled' AND strftime('%Y', o.ord_dt) = '2025'\nGROUP BY o.channel\nORDER BY anzahl_bestellungen DESC",
     "error": null
   },
@@ -307,7 +307,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 2931,
-    "ms": 12107,
+    "ms": 12157,
     "sql": "SELECT p.prod_name AS produkt, SUM(oi.qty) AS anzahl\nFROM orders o\nJOIN order_items oi ON o.ord_id = oi.ord_id\nJOIN products p ON oi.prod_id = p.prod_id\nWHERE o.status <> 'cancelled' AND strftime('%Y', o.ord_dt) = '2026'\nGROUP BY p.prod_name\nORDER BY anzahl DESC\nLIMIT 1",
     "error": null
   },
@@ -320,7 +320,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 575,
-    "ms": 2949,
+    "ms": 2942,
     "sql": "SELECT SUM(disc_amt) AS total_discount\nFROM order_items\nWHERE ord_id IN (\n  SELECT ord_id\n  FROM orders\n  WHERE ord_dt LIKE '2025%'\n)",
     "error": null
   },
@@ -333,7 +333,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 2619,
-    "ms": 10858,
+    "ms": 10867,
     "sql": "SELECT ROUND(SUM(oi.disc_amt), 2) AS rabatt\nFROM order_items oi\nJOIN orders o ON oi.ord_id = o.ord_id\nWHERE o.status <> 'cancelled' AND strftime('%Y', o.ord_dt) = '2025'",
     "error": null
   },
@@ -346,7 +346,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 563,
-    "ms": 2790,
+    "ms": 2766,
     "sql": "SELECT w.wh_name, s.prod_id, s.qty_on_hand\nFROM warehouses w\nJOIN stock_levels s ON w.wh_id = s.wh_id",
     "error": null
   },
@@ -359,7 +359,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 2448,
-    "ms": 10983,
+    "ms": 10941,
     "sql": "SELECT \n  w.wh_name AS lager,\n  SUM(sl.qty_on_hand) AS lagerbestand\nFROM \n  stock_levels sl\nJOIN \n  warehouses w ON sl.wh_id = w.wh_id\nGROUP BY \n  w.wh_name\nORDER BY \n  lagerbestand DESC",
     "error": null
   },
@@ -372,7 +372,7 @@
     "attempts": 1,
     "llm_calls": 1,
     "tokens": 643,
-    "ms": 4212,
+    "ms": 4146,
     "sql": "SELECT SUM(T1.f_sal_gross - T1.disc_amt) AS total_margin\nFROM order_items AS T1\nJOIN orders AS T2 ON T1.ord_id = T2.ord_id\nJOIN customers AS T3 ON T2.cust_id = T3.cust_id\nJOIN regions AS T4 ON T3.region_id = T4.region_id\nWHERE T4.region_name = 'Süd' AND T2.ord_dt LIKE '2026%'",
     "error": null
   },
@@ -385,7 +385,7 @@
     "attempts": 1,
     "llm_calls": 3,
     "tokens": 3313,
-    "ms": 13822,
+    "ms": 13663,
     "sql": "SELECT \n  SUM(oi.f_sal_gross - oi.disc_amt - oi.qty * p.unit_cost) AS marge\nFROM \n  orders o\nJOIN \n  order_items oi ON o.ord_id = oi.ord_id\nJOIN \n  customers c ON o.cust_id = c.cust_id\nJOIN \n  products p ON oi.prod_id = p.prod_id\nJOIN \n  regions rg ON c.region_id = rg.region_id\nWHERE \n  rg.region_name = 'Süd'\n  AND c.segment = 'B2B'\n  AND o.status <> 'cancelled'\n  AND strftime('%Y', o.ord_dt) = '2026'",
     "error": null
   }
