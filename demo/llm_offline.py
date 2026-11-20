@@ -62,7 +62,7 @@ FROM regions r
 JOIN customers c ON c.region_id = r.region_id
 JOIN orders o ON o.cust_id = c.cust_id
 JOIN order_items oi ON oi.ord_id = o.ord_id
-WHERE o.ord_dt >= '2026-07-01'
+WHERE o.ord_dt BETWEEN '2026-07-01' AND '2026-09-30'
 GROUP BY r.region_name""",
     },
     {
